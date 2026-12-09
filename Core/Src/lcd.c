@@ -1,28 +1,22 @@
-/*
- * lcd.c
- *
- *  Created on: Oct 30, 2026
- *      Author: mathi
- */
-
 
 #include "lcd.h"
 
-#define LCD_CMD_CLEAR         0x01  /* efface l'écran (dure environ 1,5 ms)           */
-#define LCD_CMD_ENTRY_MODE    0x06  /* le curseur avance vers la droite               */
-#define LCD_CMD_DISPLAY_OFF   0x08  /* afficheur éteint                               */
-#define LCD_CMD_DISPLAY_ON    0x0C  /* afficheur allumé, sans curseur                 */
-#define LCD_CMD_FUNCTION_SET  0x28  /* bus 4 bits, 2 lignes, caractères 5x8           */
-#define LCD_CMD_SET_DDRAM     0x80  /* placer le curseur (on ajoute l'adresse)        */
+#define CMD_CLEAR        0x01
+#define CMD_ENTRY_MODE   0x06   /* curseur vers la droite             */
+#define CMD_DISPLAY_OFF  0x08
+#define CMD_DISPLAY_ON   0x0C   /* allumé, sans curseur               */
+#define CMD_FUNCTION_SET 0x28   /* 4 bits, 2 lignes, caractères 5x8   */
+#define CMD_SET_DDRAM    0x80   /* + adresse de la case               */
+#define LINE_2_ADDRESS   0x40
 
-#define LCD_LINE_1_ADDRESS    0x00	/* Adresse mémoire du début de chaque ligne */
-#define LCD_LINE_2_ADDRESS    0x40
+#define SEND_COMMAND     0
+#define SEND_DATA        1
 
-#define LCD_SEND_COMMAND      0		/* Valeurs pour la fonction lcd_send_byte */
-#define LCD_SEND_DATA         1
+static GPIO_TypeDef *const data_port[4] = {LCD_D4_GPIO_Port, LCD_D5_GPIO_Port,
+                                           LCD_D6_GPIO_Port, LCD_D7_GPIO_Port};
+static const uint16_t data_pin[4] = {LCD_D4_Pin, LCD_D5_Pin, LCD_D6_Pin, LCD_D7_Pin};
 
-
-static void lcd_short_delay(void)
+static void short_delay(void)
 {
     volatile uint8_t i;
 
@@ -32,61 +26,31 @@ static void lcd_short_delay(void)
     }
 }
 
-
-static void lcd_pulse_enable(void)
+static void write_4_bits(uint8_t value)
 {
-    HAL_GPIO_WritePin(LCD_E_GPIO_Port, LCD_E_Pin, GPIO_PIN_SET);
-    lcd_short_delay();
+    uint8_t i;
+
+    for (i = 0; i < 4; i++)
+    {
+        if ((value & (1 << i)) != 0)
+        {
+            HAL_GPIO_WritePin(data_port[i], data_pin[i], GPIO_PIN_SET);
+        }
+        else
+        {
+            HAL_GPIO_WritePin(data_port[i], data_pin[i], GPIO_PIN_RESET);
+        }
+    }
+
+    HAL_GPIO_WritePin(LCD_E_GPIO_Port, LCD_E_Pin, GPIO_PIN_SET);       /* impulsion sur E */
+    short_delay();
     HAL_GPIO_WritePin(LCD_E_GPIO_Port, LCD_E_Pin, GPIO_PIN_RESET);
-    lcd_short_delay();
+    short_delay();
 }
 
-
-static void lcd_write_4_bits(uint8_t value)
+static void send_byte(uint8_t value, uint8_t type)
 {
-    if ((value & 0x01) != 0)
-    {
-        HAL_GPIO_WritePin(LCD_D4_GPIO_Port, LCD_D4_Pin, GPIO_PIN_SET);
-    }
-    else
-    {
-        HAL_GPIO_WritePin(LCD_D4_GPIO_Port, LCD_D4_Pin, GPIO_PIN_RESET);
-    }
-
-    if ((value & 0x02) != 0)
-    {
-        HAL_GPIO_WritePin(LCD_D5_GPIO_Port, LCD_D5_Pin, GPIO_PIN_SET);
-    }
-    else
-    {
-        HAL_GPIO_WritePin(LCD_D5_GPIO_Port, LCD_D5_Pin, GPIO_PIN_RESET);
-    }
-
-    if ((value & 0x04) != 0)
-    {
-        HAL_GPIO_WritePin(LCD_D6_GPIO_Port, LCD_D6_Pin, GPIO_PIN_SET);
-    }
-    else
-    {
-        HAL_GPIO_WritePin(LCD_D6_GPIO_Port, LCD_D6_Pin, GPIO_PIN_RESET);
-    }
-
-    if ((value & 0x08) != 0)
-    {
-        HAL_GPIO_WritePin(LCD_D7_GPIO_Port, LCD_D7_Pin, GPIO_PIN_SET);
-    }
-    else
-    {
-        HAL_GPIO_WritePin(LCD_D7_GPIO_Port, LCD_D7_Pin, GPIO_PIN_RESET);
-    }
-
-    lcd_pulse_enable();
-}
-
-
-static void lcd_send_byte(uint8_t value, uint8_t type)
-{
-    if (type == LCD_SEND_DATA)
+    if (type == SEND_DATA)
     {
         HAL_GPIO_WritePin(LCD_RS_GPIO_Port, LCD_RS_Pin, GPIO_PIN_SET);
     }
@@ -95,105 +59,88 @@ static void lcd_send_byte(uint8_t value, uint8_t type)
         HAL_GPIO_WritePin(LCD_RS_GPIO_Port, LCD_RS_Pin, GPIO_PIN_RESET);
     }
 
-    lcd_write_4_bits(value >> 4);       /* d'abord les 4 bits de poids fort */
-    lcd_write_4_bits(value & 0x0F);     /* puis les 4 bits de poids faible  */
-
-    HAL_Delay(1);                       /* temps d'exécution de la commande */
+    write_4_bits(value >> 4);       /* poids fort puis poids faible */
+    write_4_bits(value & 0x0F);
+    HAL_Delay(1);
 }
-
 
 void lcd_init(void)
 {
-    HAL_GPIO_WritePin(LCD_RS_GPIO_Port, LCD_RS_Pin, GPIO_PIN_RESET); 	/* Toutes les lignes de commande au repos */
+    HAL_GPIO_WritePin(LCD_RS_GPIO_Port, LCD_RS_Pin, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(LCD_E_GPIO_Port, LCD_E_Pin, GPIO_PIN_RESET);
+    HAL_Delay(50);                  /* attente mise sous tension (> 40 ms) */
 
-    HAL_Delay(50);											/* Attendre que l'afficheur soit prêt après la mise sous tension (plus de 40 ms) */
-
-    lcd_write_4_bits(0x03);									/* Séquence d'initialisation du HD44780 pour le mode 4 bits (voir sa datasheet) */
+    write_4_bits(0x03);             /* séquence d'init du HD44780 (datasheet) */
     HAL_Delay(5);
-    lcd_write_4_bits(0x03);
+    write_4_bits(0x03);
     HAL_Delay(1);
-    lcd_write_4_bits(0x03);
+    write_4_bits(0x03);
     HAL_Delay(1);
-    lcd_write_4_bits(0x02);             					/* passage en mode 4 bits */
+    write_4_bits(0x02);             /* passage en mode 4 bits */
     HAL_Delay(1);
 
-    lcd_send_byte(LCD_CMD_FUNCTION_SET, LCD_SEND_COMMAND);	/* Configuration de l'afficheur */
-    lcd_send_byte(LCD_CMD_DISPLAY_OFF, LCD_SEND_COMMAND);
+    send_byte(CMD_FUNCTION_SET, SEND_COMMAND);
+    send_byte(CMD_DISPLAY_OFF, SEND_COMMAND);
     lcd_clear();
-    lcd_send_byte(LCD_CMD_ENTRY_MODE, LCD_SEND_COMMAND);
-    lcd_send_byte(LCD_CMD_DISPLAY_ON, LCD_SEND_COMMAND);
+    send_byte(CMD_ENTRY_MODE, SEND_COMMAND);
+    send_byte(CMD_DISPLAY_ON, SEND_COMMAND);
 }
 
 void lcd_clear(void)
 {
-    lcd_send_byte(LCD_CMD_CLEAR, LCD_SEND_COMMAND);
-    HAL_Delay(2);                       			/* l'effacement dure environ 1,5 ms */
+    send_byte(CMD_CLEAR, SEND_COMMAND);
+    HAL_Delay(2);                   /* l'effacement dure environ 1,5 ms */
 }
 
 int lcd_set_cursor(uint8_t row, uint8_t col)
 {
-    uint8_t address;
-    if ((row >= LCD_ROWS) || (col >= LCD_COLS))		/* Vérification des paramètres */
+    uint8_t address = col;
+
+    if ((row >= LCD_ROWS) || (col >= LCD_COLS))
     {
         return -1;
     }
-
-    if (row == 0)									/* Adresse mémoire de la case demandée */
+    if (row == 1)
     {
-        address = (uint8_t)(LCD_LINE_1_ADDRESS + col);
+        address = (uint8_t)(LINE_2_ADDRESS + col);
     }
-    else
-    {
-        address = (uint8_t)(LCD_LINE_2_ADDRESS + col);
-    }
-
-    lcd_send_byte((uint8_t)(LCD_CMD_SET_DDRAM + address), LCD_SEND_COMMAND);
+    send_byte((uint8_t)(CMD_SET_DDRAM + address), SEND_COMMAND);
     return 0;
 }
 
-
 void lcd_write_char(char c)
 {
-    lcd_send_byte((uint8_t)c, LCD_SEND_DATA);
+    send_byte((uint8_t)c, SEND_DATA);
 }
 
 int lcd_write_string(const char *text)
 {
-    uint8_t i = 0;
-
     if (text == NULL)
     {
         return -1;
     }
-
-    while (text[i] != '\0')
+    while (*text != '\0')
     {
-        lcd_write_char(text[i]);
-        i++;
+        lcd_write_char(*text);
+        text++;
     }
     return 0;
 }
 
-
 int lcd_write_line(uint8_t row, const char *text)
 {
     uint8_t col = 0;
-    if (text == NULL)
-    {
-        return -1;
-    }
 
-    if (lcd_set_cursor(row, 0) != 0)				/* On se place au début de la ligne (retourne -1 si la ligne n'existe pas) */
+    if ((text == NULL) || (lcd_set_cursor(row, 0) != 0))
     {
         return -1;
     }
-    while ((text[col] != '\0') && (col < LCD_COLS))	/* On écrit les caractères de la chaîne, 16 au maximum */
+    while ((text[col] != '\0') && (col < LCD_COLS))
     {
         lcd_write_char(text[col]);
         col++;
     }
-    while (col < LCD_COLS)							/* On complète la ligne avec des espaces pour effacer l'ancien texte */
+    while (col < LCD_COLS)          /* efface le reste de la ligne */
     {
         lcd_write_char(' ');
         col++;
