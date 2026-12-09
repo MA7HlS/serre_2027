@@ -1,28 +1,29 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file           : main.c
-  * @brief          : Main program body
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file           : main.c
+ * @brief          : Main program body
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2026 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "lcd.h"
 #include "capteur.h"
+#include "buttons.h"
+#include "menu.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -47,10 +48,15 @@ ADC_HandleTypeDef hadc1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+
 volatile float v_temp_test = 0.0f;
 volatile float temp_test = 0.0f;
 volatile float hum_test = 0.0f;
 volatile float v_hum_test = 0.0f;
+
+static uint32_t last_measure_time = 0; /* instant de la derniere mesure (ms) */
+static int16_t temperature = 0; /* temperature en 0,1 degC */
+static uint8_t humidity = 0; /* humidite en % */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -99,44 +105,53 @@ int main(void)
   MX_USART2_UART_Init();
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
-  lcd_init();
-  lcd_write_line(0, "Test LCD OK");
-  uint32_t t_last = HAL_GetTick();
 
-  Capteur_Init(&hadc1);
+	Capteur_Init(&hadc1);
+	menu_init(); /* initialise le LCD, les boutons et le menu */
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  while (1)
-  {
+	while (1) {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	if ((HAL_GetTick() - t_last) >= 500U)
-		{
-	        char buf[17];
-	        t_last = HAL_GetTick();
-	        snprintf(buf, sizeof(buf), "t=%lu s", (unsigned long)(t_last / 1000U));
-	        lcd_write_line(1, buf);
-	        HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
+
+		/* Mesures toutes les 500 ms, sans bloquer la boucle */
+		if ((HAL_GetTick() - last_measure_time) >= 500U) {
+			char msg[64];
+			int len;
+			int t_abs;
+
+			last_measure_time = HAL_GetTick();
+
+			temp_test = Capteur_LireTemperature();
+			hum_test = Capteur_LireHumidite();
+			v_hum_test = Capteur_LireTensionHumidite();
+			v_temp_test = Capteur_LireTensionTemperature();
+
+			temperature = (int16_t) (temp_test * 10.0f); /* en 0,1 degC */
+			humidity = (uint8_t) hum_test; /* en % */
+
+			if (temperature < 0) {
+				t_abs = -temperature;
+			} else {
+				t_abs = temperature;
+			}
+			len = snprintf(msg, sizeof(msg), "Temp: %s%d.%d C | Hum: %u %%\r\n",
+					(temperature < 0) ? "-" : "", t_abs / 10, t_abs % 10,
+					(unsigned) humidity);
+			if (len > 0) {
+				HAL_UART_Transmit(&huart2, (uint8_t*) msg, (uint16_t) len, 100);
+			}
+			HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
 		}
-	char msg[64];
-	int len;
 
-	temp_test = Capteur_LireTemperature();
-	hum_test  = Capteur_LireHumidite();
-	v_hum_test = Capteur_LireTensionHumidite();
-	v_temp_test = Capteur_LireTensionTemperature();
+		buttons_update();
+		menu_update(temperature, humidity);
 
-	len = snprintf(msg, sizeof(msg), "Temp: %.2f C | Hum: %.1f %%\r\n", temp_test, hum_test);
-	if (len > 0) {
-	  HAL_UART_Transmit(&huart2, (uint8_t *)msg, (uint16_t)len, 100);
 	}
-
-    HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
-    HAL_Delay(4000);
-   }
   /* USER CODE END 3 */
 }
 
@@ -370,11 +385,10 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+	/* User can add his own implementation to report the HAL error return state */
+	__disable_irq();
+	while (1) {
+	}
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
