@@ -1,12 +1,6 @@
-/*
- * lcd.h
- *
- *  Created on: Oct 30, 2026
- *      Author: mathi
- */
 
-#ifndef INC_LCD_H_
-#define INC_LCD_H_
+#ifndef LCD_H
+#define LCD_H
 
 #include "main.h"
 
@@ -15,9 +9,9 @@
 
 void lcd_init(void);
 void lcd_clear(void);
-int lcd_set_cursor(uint8_t row, uint8_t col);
+int lcd_set_cursor(uint8_t row, uint8_t col);   /* 0 si OK, -1 si hors écran */
 void lcd_write_char(char c);
-int lcd_write_string(const char *text);
-int lcd_write_line(uint8_t row, const char *text);
+int lcd_write_string(const char *text);         /* 0 si OK, -1 si text == NULL */
+int lcd_write_line(uint8_t row, const char *text);  /* texte coupé à 16 caractères, complété par des espaces */
 
-#endif /* INC_LCD_H_ */
+#endif /* LCD_H */
