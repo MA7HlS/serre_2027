@@ -1,16 +1,17 @@
 
 #include "capteur.h"
+#include <math.h>
 
 static ADC_HandleTypeDef *s_hadc = NULL;
 
 static float lire_tension_canal(uint32_t channel)      /* tension en V sur un canal ADC */
 {
     ADC_ChannelConfTypeDef config = {0};
-    float volts = 0.0f;
+    float volts = NAN;
 
     if (s_hadc == NULL)
     {
-        return 0.0f;
+        return NAN;
     }
 
     config.Channel = channel;
@@ -19,7 +20,7 @@ static float lire_tension_canal(uint32_t channel)      /* tension en V sur un ca
 
     if ((HAL_ADC_ConfigChannel(s_hadc, &config) != HAL_OK) || (HAL_ADC_Start(s_hadc) != HAL_OK))
     {
-        return 0.0f;
+        return NAN;
     }
     if (HAL_ADC_PollForConversion(s_hadc, 10) == HAL_OK)
     {
@@ -34,7 +35,10 @@ void Capteur_Init(ADC_HandleTypeDef *hadc)
     s_hadc = hadc;
     if (s_hadc != NULL)
     {
-        HAL_ADCEx_Calibration_Start(s_hadc);
+        if (HAL_ADCEx_Calibration_Start(s_hadc) != HAL_OK)
+        {
+            s_hadc = NULL;
+        }
     }
 }
 

@@ -30,6 +30,7 @@
 #include "buttons.h"
 #include "menu.h"
 #include <stdio.h>
+#include <math.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -55,13 +56,13 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 
 volatile float v_temp_test = 0.0f;
-volatile float temp_test = 0.0f;
-volatile float hum_test = 0.0f;
+volatile float temp_test = NAN;
+volatile float hum_test = NAN;
 volatile float v_hum_test = 0.0f;
 
 static uint32_t last_measure_time = 0; /* instant de la derniere mesure (ms) */
-static int16_t temperature = 0; /* temperature en 0,1 degC */
-static uint8_t humidity = 0; /* humidite en % */
+static int16_t temperature = INT16_MIN; /* temperature en 0,1 degC */
+static uint8_t humidity = UINT8_MAX; /* humidite en % */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -119,65 +120,75 @@ int main(void)
   }
   Regulation_Init();
   Capteur_Init(&hadc1);
-	Capteur_Init(&hadc1);
 	menu_init(); /* initialise le LCD, les boutons et le menu */
+  last_measure_time = HAL_GetTick() - 500U; /* premiere acquisition immediate */
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-	while (1) {
+  while (1)
+  {
     /* USER CODE END WHILE */
-
     /* USER CODE BEGIN 3 */
-    /*
-     * Integration dans le programme commun :
-     * appeler Regulation_Update(temperatureC, humiditeSolPourcent)
-     * apres acquisition de mesures valides.
-     */
+    /* Les boutons et le menu restent actifs entre deux acquisitions. */
+    buttons_update();
+
+    if ((uint32_t)(HAL_GetTick() - last_measure_time) >= 500U)
+    {
+      last_measure_time = HAL_GetTick();
+      temp_test = Capteur_LireTemperature();
+      hum_test = Capteur_LireHumidite();
+      v_temp_test = Capteur_LireTensionTemperature();
+      v_hum_test = Capteur_LireTensionHumidite();
+
+      /* Ne jamais convertir NAN en entier : sentinelles pour afficher ERR. */
+      temperature = isfinite(temp_test) ? (int16_t)(temp_test * 10.0f) : INT16_MIN;
+      humidity = isfinite(hum_test) ? (uint8_t)hum_test : UINT8_MAX;
+      HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
+
+      /* Diagnostic serie : entiers pour eviter printf flottant. */
+      char texteTemp[16];
+      char texteHum[8];
+      char message[64];
+      if (temperature == INT16_MIN)
+        snprintf(texteTemp, sizeof(texteTemp), "ERR");
+      else
+      {
+        int valeur = (temperature < 0) ? -temperature : temperature;
+        snprintf(texteTemp, sizeof(texteTemp), "%s%d.%d",
+                 (temperature < 0) ? "-" : "", valeur / 10, valeur % 10);
+      }
+      if (humidity == UINT8_MAX)
+        snprintf(texteHum, sizeof(texteHum), "ERR");
+      else
+        snprintf(texteHum, sizeof(texteHum), "%u", (unsigned)humidity);
+      int longueur = snprintf(message, sizeof(message), "Temp: %s C | Hum: %s %%\r\n",
+                              texteTemp, texteHum);
+      if (longueur > 0 && (size_t)longueur < sizeof(message))
+        (void)HAL_UART_Transmit(&huart2, (uint8_t *)message, (uint16_t)longueur, 10U);
+    }
+
+    menu_update(temperature, humidity);
+
+    menu_config_t config;
+    if (menu_get_config(&config) == 0)
+    {
+      /* Consignes = seuils d'arret. Hysteresis : 2 degC et 10 points. */
+      float cibleTemp = (float)config.temp_setpoint / 10.0f;
+      float cibleHum = (float)config.hum_setpoint;
+      if (!Regulation_SetSeuils(cibleTemp + 2.0f, cibleTemp,
+                                cibleHum - 10.0f, cibleHum))
+      {
+        Error_Handler();
+      }
+      Regulation_SetMode(config.mode == MENU_MODE_AUTO ?
+                         REGULATION_AUTO : REGULATION_MANUEL);
+      Regulation_SetManuel(config.fan_manual ? 100U : 0U,
+                           config.pump_manual ? 100U : 0U);
+      Regulation_Update(temp_test, hum_test);
+    }
   }
-	if ((HAL_GetTick() - t_last) >= 500U)
-		{
-	        char buf[17];
-	        t_last = HAL_GetTick();
-	        snprintf(buf, sizeof(buf), "t=%lu s", (unsigned long)(t_last / 1000U));
-	        lcd_write_line(1, buf);
-	        HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
-
-		/* Mesures toutes les 500 ms, sans bloquer la boucle */
-		if ((HAL_GetTick() - last_measure_time) >= 500U) {
-			char msg[64];
-			int len;
-			int t_abs;
-
-			last_measure_time = HAL_GetTick();
-
-			temp_test = Capteur_LireTemperature();
-			hum_test = Capteur_LireHumidite();
-			v_hum_test = Capteur_LireTensionHumidite();
-			v_temp_test = Capteur_LireTensionTemperature();
-
-			temperature = (int16_t) (temp_test * 10.0f); /* en 0,1 degC */
-			humidity = (uint8_t) hum_test; /* en % */
-
-			if (temperature < 0) {
-				t_abs = -temperature;
-			} else {
-				t_abs = temperature;
-			}
-			len = snprintf(msg, sizeof(msg), "Temp: %s%d.%d C | Hum: %u %%\r\n",
-					(temperature < 0) ? "-" : "", t_abs / 10, t_abs % 10,
-					(unsigned) humidity);
-			if (len > 0) {
-				HAL_UART_Transmit(&huart2, (uint8_t*) msg, (uint16_t) len, 100);
-			}
-			HAL_GPIO_TogglePin(LD3_GPIO_Port, LD3_Pin);
-		}
-
-		buttons_update();
-		menu_update(temperature, humidity);
-
-	}
   /* USER CODE END 3 */
 }
 /**
@@ -513,6 +524,9 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
+  /* Un defaut fatal ne doit pas laisser les moteurs commandes. */
+  if (htim16.Instance != NULL) { __HAL_TIM_SET_COMPARE(&htim16, TIM_CHANNEL_1, 0U); }
+  if (htim17.Instance != NULL) { __HAL_TIM_SET_COMPARE(&htim17, TIM_CHANNEL_1, 0U); }
 	/* User can add his own implementation to report the HAL error return state */
 	__disable_irq();
 	while (1) {
