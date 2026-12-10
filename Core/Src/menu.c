@@ -7,7 +7,7 @@
 #define TEMP_MIN        100     /* 10,0 °C */
 #define TEMP_MAX        400     /* 40,0 °C */
 #define TEMP_STEP       5
-#define HUM_MIN         0
+#define HUM_MIN         10     /* marge pour l hysteresis de 10 points */
 #define HUM_MAX         100
 #define HUM_STEP        5
 #define REFRESH_MS      500
@@ -40,6 +40,11 @@ static uint8_t redraw;
 
 static void format_temp(char *text, uint8_t size, int16_t value)    /* 253 -> "25.3" */
 {
+    if (value == INT16_MIN)
+    {
+        snprintf(text, size, "ERR");
+        return;
+    }
     const char *sign = "";
 
     if (value < 0)
@@ -60,7 +65,10 @@ static void show(void)
     {
     case SCREEN_HOME:
         format_temp(t, sizeof(t), meas_temp);
-        snprintf(l1, sizeof(l1), "T:%sC H:%3d%%", t, meas_hum);
+        if (meas_hum == UINT8_MAX)
+            snprintf(l1, sizeof(l1), "T:%sC H:ERR", t);
+        else
+            snprintf(l1, sizeof(l1), "T:%sC H:%3d%%", t, meas_hum);
         snprintf(l2, sizeof(l2), "%-8s OK:Menu", (config.mode == MENU_MODE_AUTO) ? "Auto" : "Manuel");
         break;
     case SCREEN_MENU:
@@ -218,7 +226,7 @@ static void handle(button_t b)
 void menu_init(void)
 {
     config.mode = MENU_MODE_AUTO;
-    config.temp_setpoint = 250;     /* 25,0 °C */
+    config.temp_setpoint = 260;     /* 26,0 °C : marche a 28, arret a 26 */
     config.hum_setpoint = 40;       /* 40 %    */
     config.pump_manual = 0;
     config.fan_manual = 0;
